@@ -1,4 +1,10 @@
 #import "@preview/cetz:0.5.3"
+= sanity checking circle
+#cetz.canvas({
+    import cetz.draw:*
+    circle((0,0),radius:2, stroke:(paint:red))
+  })
+
 // args =  ( (name: [name], colspan: int), ...)
 #let thing_function(name, ..args) = {
 }
@@ -131,7 +137,7 @@
   }
   return (type:"outline",data:line_paths)
 }
-= outline paths:
+= outline path tests:
 #let line_paths = outline_paths((
   // conway ship
   (content:[a], pos: (1,1), span: (1,2)),
@@ -159,7 +165,7 @@
   let curr = dict 
   for p in path.pos() {
     if p in curr.keys(){
-      curr = dict.at(p)
+      curr = curr.at(p)
     } else {
       curr = default
       break
@@ -167,16 +173,29 @@
   }
   return curr
 }
-#let draw_diagram(list_of_elements) = context {
+#let draw_diagram(list_of_elements,padding: 10pt) = context {
   // loop over all the contents to grab the max width and height of all
-  let max_size = (w: 0pt, h: 0pt)
+  let pad_pair = padding
+  if type(padding) != array {
+    pad_pair = (padding,padding,)
+  }
+  let max_size = (w: pad_pair.at(0)*2, h: pad_pair.at(1)*2)
+  let max_outline_thickness = 0pt
+  for element in list_of_elements {
+    if element.type == "outline" {
+      max_outline_thickness = calc.max( max_outline_thickness,
+        safe_dict(dict:element,"styling","stroke","thickness",default:1pt)
+      )
+    }
+  }
   for element in list_of_elements {
     if element.type == "cell" {
       for cell in element.data {
         let sizing = measure(cell.content)
-        let styling_padding = element.styling.at("padding",default:10pt) + safe_dict(element,"styling","line","stroke","thickness",default:1pt)
-        max_size.w = calc.max(max_size.w,sizing.width  / cell.span.at(0) + styling_padding)
-        max_size.h = calc.max(max_size.h,sizing.height / cell.span.at(1) + styling_padding)
+        let styling_padding_width  = pad_pair.at(0) + max_outline_thickness
+        let styling_padding_height = pad_pair.at(1) + max_outline_thickness
+        max_size.w = calc.max(max_size.w,sizing.width  / cell.span.at(0) + 2 * styling_padding_width)
+        max_size.h = calc.max(max_size.h,sizing.height / cell.span.at(1) + 2 * styling_padding_height)
       } 
     }
   }
@@ -187,19 +206,21 @@
     for element in list_of_elements{
       if element.type == "cell" {
         for cell in element.data {
-          let converted_coord = _mul_coords(
-              _sum_coords(
-                cell.pos,
-                _mul_coords(cell.span,(0.5,0.5),
+          if cell.content != none {
+            let converted_coord = _mul_coords(
+                _sum_coords(
+                  cell.pos,
+                  _mul_coords(cell.span,(0.5,0.5),
+                ),
               ),
-            ),
-            (max_size.w, - max_size.h)
-          )
-          content(converted_coord,cell.content)
+              (max_size.w, - max_size.h)
+            )
+            content(converted_coord,cell.content)
+          }
         }
       } else if element.type == "outline" {
         // content((4,4),[#cell_path])
-        let stroke_thickness = safe_dict(element,"styling","line","stroke","thickness",default:1pt)
+        let stroke_thickness = safe_dict(dict:element,"styling","stroke","thickness",default:1pt)
         let _thickness_accounter(lp) = {
           lp.map(((a,b)) => {(
               a.at(0)*max_size.w + b.at(0)*stroke_thickness/2,
@@ -208,8 +229,9 @@
         }
         for line_path in element.data {
           let lp = _thickness_accounter(line_path)
+          let line_styling = safe_dict(dict:element,"styling",default: (:))
           line(..lp, close: true,
-            ..safe_dict(element,"styling","line",(:)),
+            ..line_styling,
           )
           // for i in range(line_path.len()) {
           //   let color = color.hsl(i/line_path.len()*300deg,255,100)
@@ -222,76 +244,63 @@
   })
 
 }
+#draw_diagram((line_paths,),padding: 10pt)
 
 // example component
-#let diagram_func(pos:(0,0,),cell_styling:(:),outline_styling:(:),name:[func],..arg_list) = {
-  let cells = ()
-  cells += ((content:name, pos: pos, span: (1,2)),)
+#let diagram_func(
+    pos:(0,0,),
+    cell_styling:(stroke:(paint:gray,thickness:1pt)),
+    outline_styling:(stroke:(thickness:1pt)),
+    name:[func],
+    ..arg_list,
+  ) = {
+  let cells = ((content:name, pos: pos, span: (1,2)),)
+  let func_name_cell = outline_paths(cells)
+  func_name_cell.styling = safe_dict(dict:cell_styling,default:(stroke:(paint:gray,thickness:1pt)))
+  let elements = (func_name_cell,)
   let horizontal = 0 
   arg_list = arg_list.pos()
   for arg in arg_list {
-    let arg_name = arg.at("name",default:text("arg_" + str(horizontal)))
-    let arg_span = arg.at("colspan",default:1)
+    let arg_name = arg.at("name", default:text("arg_" + str(horizontal)))
+    let arg_span = arg.at("colspan", default:1)
     horizontal += 1
-    cells += ((content:arg_name,pos: (pos.at(0)+horizontal,pos.at(1),), span:(arg_span,1,)),)
+    let arg_cell = (content:arg_name,pos: (pos.at(0)+horizontal,pos.at(1),), span:(arg_span,1,))
+    let arg_cell_outline = outline_paths((arg_cell,))
+    arg_cell_outline.styling = safe_dict(dict:cell_styling,default: (stroke:(paint: gray,thickness:1pt)))
+    cells.push(arg_cell)
+    elements.push(arg_cell_outline)
   }
   let res = outline_paths(cells)
   res.styling = outline_styling
-  (res,(type: "cell",data: cells, styling: cell_styling),)
+  elements.push(res)
+  elements.push((type: "cell",data: cells, styling: cell_styling))
+  return elements
 }
-#cetz.canvas({
-    import cetz.draw:*
-    circle((0,0),radius:2)
-  })
+#let diagram_box(content:none,pos:(0,0,),span:(1,1,),styling:(:)) = {
+  let box_cells = ((content:content,pos:pos,span:span),)
+  let box_outline = outline_paths(box_cells)
+  box_outline.styling = styling
+  return (box_outline,(type:"cell",data: box_cells))
+}
 // cell = (content:content,pos:(int,int),span:(int,int))
 = testing:
-#let my_func       = diagram_func(pos: (0,0), name: text([foo]),(:),(name:"named_arg",colspan:2),cell_styling: (padding: 7pt))
-#let my_other_func = diagram_func(pos: (1,1), name: text([bar]),(:),(:),cell_styling: (padding:0pt))
+#let my_func = diagram_func(
+  pos: (0,0), 
+  name: text([foo]),
+  (:),(name:"jsidjadjio",colspan:1)
+)
+#let my_other_func = diagram_func(
+  pos: (1,1), 
+  name: text([bar]),
+  (:),(:),
+  cell_styling: (fill:rgb("#666"),stroke:(paint:rgb("#222"))),
+)
+#let pat = tiling(size: (10pt, 10pt), {
+  place(line(start: (0%, 0%), end: (100%, 100%)))
+  place(line(start: (110%, 10%), end: (90%, -10%)))
+  place(line(start: (10%, 110%), end: (-10%, 90%)))
+})
+
+#let box = diagram_box(pos:(2,2),span:(2,1), styling: (stroke:(paint:red),fill:pat))
 // #my_func
-#draw_diagram(my_func + my_other_func)
-
-
-
-
-
-
-
-#let box((x,y),size:10, border_in: false,styling:(paint:red,thickness:1pt)) = {
-  import cetz.draw:*
-  if border_in {
-    line(
-      (    x*size *1pt + styling.thickness/2,    y*size *1pt + styling.thickness/2),
-      ((x+1)*size *1pt - styling.thickness/2,    y*size *1pt + styling.thickness/2),
-      ((x+1)*size *1pt - styling.thickness/2,(y+1)*size *1pt - styling.thickness/2),
-      (    x*size *1pt + styling.thickness/2,(y+1)*size *1pt - styling.thickness/2),
-      close:true, stroke: styling)
-  } else {
-    line(
-      (    x*size *1pt,     y*size *1pt),
-      ((x+1)*size *1pt,     y*size *1pt),
-      ((x+1)*size *1pt, (y+1)*size *1pt),
-      (    x*size *1pt, (y+1)*size *1pt),
-      close:true, stroke: styling)
-  }
-}
-#let ting() = context {
-  cetz.canvas({
-    let thing(body) = {
-      import cetz.draw:*
-
-      content((0,0),body)
-      let size = measure(body)
-      line((0,0),(size.width,0))
-      // [Width of "#body" is #size.width]
-    }
-    import cetz.draw:*
-    thing(body)
-    // box((0,2))
-    // box((1,2), styling:(paint:blue,thickness:1pt))
-    // box((0,0),border_in: true)
-    // box((1,0),border_in: true, styling:(paint:blue,thickness:1pt))
-  })
-}
-// #let mahballs = "mahballs"
-// #let x = [mahballs]
-// hi, #mahballs
+#draw_diagram(my_func + my_other_func + box,padding:(0pt,4pt))
